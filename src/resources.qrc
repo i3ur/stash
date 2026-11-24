@@ -1,0 +1,13 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="RemoteSidebar.qml">RemoteSidebar.qml</file>
+        <file alias="RemotePanel.qml">RemotePanel.qml</file>
+        <file alias="Banner.qml">Banner.qml</file>
+        <file alias="StatCard.qml">StatCard.qml</file>
+        <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
+        <file alias="skill/SKILL.md">skill/SKILL.md</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/de.json">i18n/de.json</file>
+    </qresource>
+</RCC>

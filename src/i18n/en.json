@@ -1,0 +1,6 @@
+{
+  "%n minutes ago": { "one": "%n minute ago", "other": "%n minutes ago" },
+  "%n hours ago": { "one": "%n hour ago", "other": "%n hours ago" },
+  "%n days ago": { "one": "%n day ago", "other": "%n days ago" },
+  "%n files": { "one": "%n file", "other": "%n files" }
+}

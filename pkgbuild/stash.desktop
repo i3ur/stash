@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Stash
+Comment=Back up Google Drive into ~/Backups
+Comment[de]=Google Drive nach ~/Backups sichern
+Exec=stash
+Icon=stash
+Terminal=false
+Categories=Utility;Archiving;
+Keywords=backup;google;drive;rclone;
+StartupWMClass=stash

@@ -20,6 +20,7 @@ Rectangle {
         ["O", qsTr("Open the mirror folder")],
         ["L", qsTr("Open the full log")],
         ["A", qsTr("Show archives / activity")],
+        ["E", qsTr("Export everything to the plugged-in disk")],
         ["↑ ↓  K J", qsTr("Previous / next remote")],
         ["F5", qsTr("Reload remotes")],
         ["?", qsTr("Show / hide shortcuts")],

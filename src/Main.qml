@@ -31,6 +31,21 @@ ApplicationWindow {
             backend.run("backup")
     }
 
+    // The backups hold IDs and tax papers; a disk anyone can read gets a
+    // second thought first.
+    function exportTo(path) {
+        if (backend.running)
+            return
+        const disk = backend.disks.find(d => d.path === path)
+        if (disk && disk.encrypted === false) {
+            notEncrypted.path = path
+            notEncrypted.label = disk.label
+            notEncrypted.open()
+        } else {
+            backend.exportTo(path)
+        }
+    }
+
     function quit() {
         if (backend.running)
             quitConfirm.open()
@@ -45,7 +60,7 @@ ApplicationWindow {
         }
     }
 
-    readonly property bool dialogOpen: firstRun.visible || quitConfirm.visible
+    readonly property bool dialogOpen: firstRun.visible || quitConfirm.visible || notEncrypted.visible
 
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: win.helpVisible = !win.helpVisible }
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: win.quit() }
@@ -57,12 +72,19 @@ ApplicationWindow {
     Shortcut { sequence: "O"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.openPath(backend.remote.mirror) }
     Shortcut { sequence: "L"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: backend.openPath(backend.remote.log) }
     Shortcut { sequence: "A"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen; onActivated: win.archivesVisible = !win.archivesVisible }
+    Shortcut {
+        sequence: "E"; context: Qt.ApplicationShortcut
+        enabled: !win.dialogOpen && backend.disks.length > 0
+        onActivated: win.exportTo(backend.disks[0].path)
+    }
     Shortcut { sequence: "F5"; context: Qt.ApplicationShortcut; enabled: !win.dialogOpen && !backend.running; onActivated: backend.refresh() }
     Shortcut {
         sequences: ["Escape"]
         context: Qt.ApplicationShortcut
         onActivated: {
-            if (win.helpVisible) win.helpVisible = false
+            // Dialogs never see Esc: this application-wide shortcut takes it.
+            if (win.dialogOpen) { firstRun.close(); quitConfirm.close(); notEncrypted.close() }
+            else if (win.helpVisible) win.helpVisible = false
             else if (backend.running) backend.cancel()
         }
     }
@@ -83,6 +105,7 @@ ApplicationWindow {
             RemoteSidebar {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 250
+                onExportRequested: path => win.exportTo(path)
             }
 
             RemotePanel {
@@ -103,12 +126,18 @@ ApplicationWindow {
 
     Dialog {
         id: firstRun
+        Material.background: "#1c1c20"
+        background: Rectangle {
+            color: "#1c1c20"
+            radius: theme.radius
+            border.color: Qt.rgba(1, 1, 1, 0.12)
+        }
         anchors.centerIn: parent
         modal: true
         width: Math.min(520, win.width - 64)
         title: qsTr("First backup of %1").arg(backend.remote.name || "")
         Label {
-            width: parent.width
+            width: firstRun.availableWidth
             wrapMode: Text.Wrap
             text: qsTr("This downloads everything on %1 into %2. A dry run first shows how much that is without copying anything.")
                   .arg(backend.remote.name || "").arg(backend.remote.mirror || "")
@@ -135,13 +164,53 @@ ApplicationWindow {
     }
 
     Dialog {
+        id: notEncrypted
+        Material.background: "#1c1c20"
+        background: Rectangle {
+            color: "#1c1c20"
+            radius: theme.radius
+            border.color: Qt.rgba(1, 1, 1, 0.12)
+        }
+        property string path
+        property string label
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(520, win.width - 64)
+        title: qsTr("%1 isn't encrypted").arg(label)
+        Label {
+            width: notEncrypted.availableWidth
+            wrapMode: Text.Wrap
+            text: qsTr("The backups hold passports, tax papers and other personal documents. Anyone who finds this disk can read them. Encrypt the disk first, or keep it somewhere safe.")
+        }
+        footer: DialogButtonBox {
+            Button {
+                text: qsTr("Cancel")
+                flat: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                text: qsTr("Export anyway")
+                highlighted: true
+                Material.foreground: theme.accentForeground
+                onClicked: { notEncrypted.close(); backend.exportTo(notEncrypted.path) }
+            }
+        }
+    }
+
+    Dialog {
         id: quitConfirm
+        Material.background: "#1c1c20"
+        background: Rectangle {
+            color: "#1c1c20"
+            radius: theme.radius
+            border.color: Qt.rgba(1, 1, 1, 0.12)
+        }
         anchors.centerIn: parent
         modal: true
         width: Math.min(460, win.width - 64)
         title: qsTr("Stop the running job?")
         Label {
-            width: parent.width
+            width: quitConfirm.availableWidth
             wrapMode: Text.Wrap
             text: qsTr("Quitting cancels it. Files copied so far stay in the mirror; run the backup again to finish.")
         }

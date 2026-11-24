@@ -24,8 +24,14 @@ struct Remote {
     QString logFile;
     QString stateFile;
     QString lockFile;
+    bool safeNames = false;  // export to a Windows file system (see Disk)
 
     static Remote make(const QString &name, const QString &type, const QString &root);
+    // The whole backups folder as the source of an export to target: the
+    // copy goes to target/Backups, files it replaces to Backups-replaced,
+    // and the log and result stay in root/logs as export.log/export-last.json.
+    static Remote forExport(const QString &root, const QString &target, bool safeNames = false);
+    bool isExport() const { return type == QLatin1String("export"); }
     static QString slugFor(const QString &name);
     bool isValid() const { return !name.isEmpty(); }
     QJsonObject toJson() const;
@@ -52,7 +58,7 @@ class Job : public QObject {
     Q_OBJECT
 
 public:
-    enum Kind { Backup, DryRun, Check, Connect };
+    enum Kind { Backup, DryRun, Check, Connect, Export };
     Q_ENUM(Kind)
 
     Job(Kind kind, const Remote &remote, QObject *parent = nullptr);
@@ -61,6 +67,11 @@ public:
     static QString kindName(Kind kind);
     static bool kindFromName(const QString &name, Kind *kind);
     static QStringList arguments(Kind kind, const Remote &remote, const QDateTime &now);
+    // The rclone runs a job makes, one after another; an export copies, then
+    // verifies the copy. arguments() is the first of them.
+    static QList<QStringList> steps(Kind kind, const Remote &remote, const QDateTime &now);
+    // Whether another Stash process holds the lock file at path.
+    static bool lockHeld(const QString &path);
     // Maps rclone's error text to a short code the GUI and CLI explain.
     static QString problemFor(const QString &text);
     static QString problemMessage(const QString &code, const QString &remote);
@@ -72,6 +83,11 @@ public:
     QString currentFile() const { return m_currentFile; }
     int copied() const { return m_copied; }
     int archived() const { return m_archived; }
+    // 0 while an export copies, 1 while it verifies the copy.
+    int step() const { return m_step; }
+    // Fields added to the result, such as the disk's label for an export.
+    void setExtra(const QJsonObject &extra) { m_extra = extra; }
+    QJsonObject extra() const { return m_extra; }
     QJsonObject result() const { return m_result; }
 
     void start();
@@ -82,6 +98,7 @@ public:
 signals:
     void lineAdded(const QString &text);
     void progressChanged();
+    void stepChanged();
     void finished(bool ok);
 
 private:
@@ -102,6 +119,10 @@ private:
     QString m_currentFile;
     QString m_archive;
     QDateTime m_started;
+    QList<QStringList> m_steps;
+    int m_step = 0;
+    QString m_program;
+    QJsonObject m_extra;
     bool m_running = false;
     bool m_cancelled = false;
 

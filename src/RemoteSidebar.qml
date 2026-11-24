@@ -8,6 +8,7 @@ import QtQuick.Layouts
 Rectangle {
     id: sidebar
     color: "#141417"
+    signal exportRequested(string path)
 
     ColumnLayout {
         anchors.fill: parent
@@ -97,6 +98,78 @@ Rectangle {
                         }
                     }
                 }
+            }
+        }
+
+        // The second copy, on a disk that can be kept somewhere else.
+        Rectangle { Layout.fillWidth: true; height: 1; color: Qt.rgba(1, 1, 1, 0.08) }
+        ColumnLayout {
+            id: exportSection
+            Layout.fillWidth: true
+            spacing: 6
+            readonly property var last: backend.lastExport
+            readonly property bool exporting: backend.running && (backend.runningKind === "export" || backend.runningKind === "verify")
+            readonly property real daysSince: last.finished
+                ? (backend.now - new Date(last.finished)) / 86400000 : Infinity
+
+            Label {
+                text: qsTr("Copy on a disk")
+                font.weight: Font.Medium
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                opacity: exportSection.last.ok === false || exportSection.daysSince > 30 ? 1 : 0.6
+                color: exportSection.last.ok === false ? "#ef5350"
+                     : exportSection.daysSince > 30 ? "#ffb74d" : palette.windowText
+                text: exportSection.exporting ? qsTr("Exporting…")
+                    : !exportSection.last.finished ? qsTr("Never exported")
+                    : exportSection.last.ok
+                      ? qsTr("Exported %1 to %2").arg(backend.ago(exportSection.last.finished, backend.now, translator.language))
+                                                  .arg(exportSection.last.label || "")
+                      : qsTr("Export failed %1").arg(backend.ago(exportSection.last.finished, backend.now, translator.language))
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: text !== "" && !exportSection.exporting
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                color: "#ef5350"
+                text: backend.exportMessage
+            }
+            Repeater {
+                model: backend.disks
+                delegate: ColumnLayout {
+                    required property var modelData
+                    required property int index
+                    Layout.fillWidth: true
+                    spacing: 0
+                    Button {
+                        Layout.fillWidth: true
+                        text: qsTr("Export to %1").arg(modelData.label) + (index === 0 ? "  E" : "")
+                        enabled: !backend.running
+                        onClicked: sidebar.exportRequested(modelData.path)
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        opacity: modelData.encrypted === false ? 1 : 0.5
+                        color: modelData.encrypted === false ? "#ffb74d" : palette.windowText
+                        text: qsTr("%1 free").arg(backend.formatBytes(modelData.bytesFree))
+                              + (modelData.encrypted === true ? " · " + qsTr("encrypted")
+                                 : modelData.encrypted === false ? " · " + qsTr("not encrypted") : "")
+                    }
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: backend.disks.length === 0
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                opacity: 0.45
+                text: qsTr("Plug in a USB disk to copy everything onto it.")
             }
         }
 

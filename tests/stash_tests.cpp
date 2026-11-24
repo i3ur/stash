@@ -9,6 +9,7 @@
 #include <QtTest>
 
 #include "backend.h"
+#include "disks.h"
 #include "job.h"
 #include "theme.h"
 #include "translator.h"
@@ -138,6 +139,131 @@ private slots:
         QCOMPARE(job.result().value("problem").toString(), QString("busy"));
         // The refused run must not replace the last real result.
         QCOMPARE(loadState(r).value("backup").toObject().value("finished").toString(), QString("2026-11-01T10:00:00"));
+        qunsetenv("STASH_RCLONE");
+    }
+
+    void exportNeverDeletesOnTheDisk()
+    {
+        const Remote r = Remote::forExport("/home/u/Backups", "/run/media/u/Disk");
+        const auto steps = Job::steps(Job::Export, r, QDateTime(QDate(2026, 11, 24), QTime(9, 5, 7)));
+        QCOMPARE(steps.size(), 2);
+        // copy adds and replaces but never deletes; sync would delete on the disk.
+        QCOMPARE(steps.at(0).first(), QString("copy"));
+        QCOMPARE(steps.at(0).at(1), QString("/home/u/Backups"));
+        QCOMPARE(steps.at(0).at(2), QString("/run/media/u/Disk/Backups"));
+        const int dir = steps.at(0).indexOf("--backup-dir");
+        QCOMPARE(steps.at(0).value(dir + 1), QString("/run/media/u/Disk/Backups-replaced/2026-11-24_090507"));
+        QVERIFY(steps.at(0).contains("/logs/export*"));
+        // The check compares checksums, not just sizes.
+        QCOMPARE(steps.at(1).first(), QString("check"));
+        QVERIFY(!steps.at(1).contains("--size-only"));
+        QVERIFY(steps.at(1).contains("--one-way"));
+        QCOMPARE(r.stateFile, QString("/home/u/Backups/logs/export-last.json"));
+
+        const Remote windows = Remote::forExport("/home/u/Backups", "/run/media/u/STICK", true);
+        const auto encoded = Job::steps(Job::Export, windows, QDateTime::currentDateTime());
+        QVERIFY(encoded.at(0).at(2).startsWith(":local,encoding='"));
+        QVERIFY(encoded.at(0).at(2).endsWith(":/run/media/u/STICK/Backups"));
+        QCOMPARE(encoded.at(1).at(2), encoded.at(0).at(2));
+    }
+
+    void exportRefusesUnsafeTargets()
+    {
+        QTemporaryDir dir;
+        const QString root = dir.path() + "/Backups";
+        QDir().mkpath(root + "/logs");
+        QDir().mkpath(dir.path() + "/disk");
+        QCOMPARE(exportProblem(root, dir.path() + "/missing"), QString("noTarget"));
+        QCOMPARE(exportProblem(root, root + "/logs"), QString("insideBackups"));
+        QCOMPARE(exportProblem(root, dir.path()), QString("insideBackups"));
+        qunsetenv("STASH_ALLOW_SAME_DISK");
+        QCOMPARE(exportProblem(root, dir.path() + "/disk"), QString("sameDisk"));
+        qputenv("STASH_ALLOW_SAME_DISK", "1");
+        QCOMPARE(exportProblem(root, dir.path() + "/disk"), QString());
+        qunsetenv("STASH_ALLOW_SAME_DISK");
+    }
+
+    void readsEncryptionFromLsblk()
+    {
+        QVERIFY(lsblkShowsEncryption("crypt\npart\ndisk\n"));
+        QVERIFY(lsblkShowsEncryption("disk\npart\ncrypt\n"));
+        QVERIFY(!lsblkShowsEncryption("part\ndisk\n"));
+        QVERIFY(!lsblkShowsEncryption(""));
+    }
+
+    // Runs the real rclone on two folders: the copy keeps what the backups
+    // lost, sets aside what it replaced, and verifies every file.
+    void exportKeepsEverythingOnTheDisk()
+    {
+        if (QStandardPaths::findExecutable("rclone").isEmpty())
+            QSKIP("rclone isn't installed");
+        qunsetenv("STASH_RCLONE");
+        qputenv("STASH_ALLOW_SAME_DISK", "1");
+        QTemporaryDir dir;
+        const QString root = dir.path() + "/Backups";
+        const QString disk = dir.path() + "/disk";
+        QDir().mkpath(root + "/gdrive-current/Tax");
+        QDir().mkpath(disk);
+        write(root + "/gdrive-current/Tax/2025.pdf", "first");
+        write(root + "/gdrive-current/gone.txt", "only here");
+
+        auto run = [&](const QDateTime &) {
+            Job job(Job::Export, Remote::forExport(root, disk));
+            job.setExtra(QJsonObject{{"label", "disk"}, {"encrypted", false}});
+            QSignalSpy done(&job, &Job::finished);
+            job.start();
+            [&] { QVERIFY(done.wait(30000)); }();
+            return job.result();
+        };
+        QJsonObject result = run({});
+        QVERIFY2(result.value("ok").toBool(), qPrintable(result.value("message").toString()));
+        QCOMPARE(result.value("copied").toInt(), 2);
+        QCOMPARE(result.value("differences").toInt(), 0);
+        QCOMPARE(result.value("matching").toInt(), 2);
+        QCOMPARE(result.value("warnings").toArray().first().toString(), QString("notEncrypted"));
+
+        QTest::qWait(1100);  // the next run's replaced folder gets its own second
+        write(root + "/gdrive-current/Tax/2025.pdf", "second");
+        QFile::remove(root + "/gdrive-current/gone.txt");
+        result = run({});
+        QVERIFY(result.value("ok").toBool());
+        QCOMPARE(result.value("replaced").toInt(), 1);
+        QFile copy(disk + "/Backups/gdrive-current/Tax/2025.pdf");
+        QVERIFY(copy.open(QIODevice::ReadOnly));
+        QCOMPARE(copy.readAll(), QByteArray("second"));
+        QVERIFY(QFile::exists(disk + "/Backups/gdrive-current/gone.txt"));
+        QFile old(result.value("replacedTo").toString() + "/gdrive-current/Tax/2025.pdf");
+        QVERIFY(old.open(QIODevice::ReadOnly));
+        QCOMPARE(old.readAll(), QByteArray("first"));
+        QCOMPARE(loadState(Remote::forExport(root, disk)).value("export").toObject().value("ok").toBool(), true);
+        // Its own log and result stay out of the copy.
+        QVERIFY(!QFile::exists(disk + "/Backups/logs/export.log"));
+        qunsetenv("STASH_ALLOW_SAME_DISK");
+    }
+
+    void exportAndBackupsWaitForEachOther()
+    {
+        QTemporaryDir dir;
+        qputenv("STASH_RCLONE", fakeRclone(dir.path(), "", 0).toUtf8());
+        const Remote drive = Remote::make("gdrive:", "drive", dir.path());
+        const Remote exported = Remote::forExport(dir.path(), dir.path() + "/../disk");
+        QDir().mkpath(dir.path() + "/logs");
+        {
+            QLockFile backup(drive.lockFile);
+            QVERIFY(backup.tryLock(0));
+            Job job(Job::Export, exported);
+            job.start();
+            QCOMPARE(job.result().value("problem").toString(), QString("backupRunning"));
+            QVERIFY(loadState(exported).isEmpty());
+        }
+        {
+            QLockFile running(exported.lockFile);
+            QVERIFY(running.tryLock(0));
+            Job job(Job::Backup, drive);
+            job.start();
+            QCOMPARE(job.result().value("problem").toString(), QString("exportRunning"));
+            QVERIFY(loadState(drive).isEmpty());
+        }
         qunsetenv("STASH_RCLONE");
     }
 

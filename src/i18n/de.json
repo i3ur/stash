@@ -45,7 +45,10 @@
   "Archives (%1)": "Archive (%1)",
   "Full log": "Ganzes Protokoll",
   "Nothing has run yet.\nSpace backs up, D shows what a backup would do.": "Noch nichts gelaufen.\nLeertaste sichert, D zeigt, was eine Sicherung tun würde.",
-  "%n files": { "one": "%n Datei", "other": "%n Dateien" },
+  "%n files": {
+    "one": "%n Datei",
+    "other": "%n Dateien"
+  },
   "No archives yet. When a backup finds files changed or deleted on Drive, the old copies are kept here instead of being thrown away.": "Noch keine Archive. Findet eine Sicherung auf Drive geänderte oder gelöschte Dateien, werden die alten Kopien hier aufbewahrt statt weggeworfen.",
   "Looking for rclone remotes…": "Suche rclone-Remotes…",
   "Back up the selected remote": "Ausgewähltes Remote sichern",
@@ -69,9 +72,18 @@
   "%1 doesn't exist yet.": "%1 gibt es noch nicht.",
   "never": "nie",
   "just now": "gerade eben",
-  "%n minutes ago": { "one": "vor %n Minute", "other": "vor %n Minuten" },
-  "%n hours ago": { "one": "vor %n Stunde", "other": "vor %n Stunden" },
-  "%n days ago": { "one": "vor %n Tag", "other": "vor %n Tagen" },
+  "%n minutes ago": {
+    "one": "vor %n Minute",
+    "other": "vor %n Minuten"
+  },
+  "%n hours ago": {
+    "one": "vor %n Stunde",
+    "other": "vor %n Stunden"
+  },
+  "%n days ago": {
+    "one": "vor %n Tag",
+    "other": "vor %n Tagen"
+  },
   "The login for %1 has expired or was never completed. Reconnect it, sign in in the browser, then try again.": "Die Anmeldung für %1 ist abgelaufen oder wurde nie abgeschlossen. Melde dich neu an (im Browser) und versuche es dann erneut.",
   "rclone has no remote called %1.": "rclone hat kein Remote namens %1.",
   "Google Drive can't be reached. Check the network connection.": "Google Drive ist nicht erreichbar. Prüfe die Netzwerkverbindung.",
@@ -87,5 +99,32 @@
   "Would copy %1": "Würde kopieren: %1",
   "Archived %1": "Archiviert: %1",
   "Would archive %1": "Würde archivieren: %1",
-  "Duplicate name on Drive, copied only one: %1": "Doppelter Name auf Drive, nur eine kopiert: %1"
+  "Duplicate name on Drive, copied only one: %1": "Doppelter Name auf Drive, nur eine kopiert: %1",
+  "Copied. Comparing every file on the disk with the original…": "Kopiert. Jede Datei auf dem Datenträger wird mit dem Original verglichen…",
+  "%1 isn't there. Plug the disk in, or check the folder.": "%1 ist nicht da. Schließe den Datenträger an oder prüfe den Ordner.",
+  "The copy can't go inside the backups folder, or the backups folder inside it.": "Die Kopie kann nicht im Sicherungsordner liegen und der Sicherungsordner nicht in ihr.",
+  "%1 is on the same disk as the backups, so it would be lost with them. Export to a separate disk.": "%1 liegt auf demselben Datenträger wie die Sicherungen und ginge mit ihnen verloren. Exportiere auf einen anderen Datenträger.",
+  "Stash can't write to %1.": "Stash kann nicht nach %1 schreiben.",
+  "The copy on the disk doesn't match the backups. Export again; if it still differs, the disk may be failing.": "Die Kopie auf dem Datenträger stimmt nicht mit den Sicherungen überein. Exportiere erneut; weicht sie weiter ab, ist der Datenträger vielleicht defekt.",
+  "An export to a disk is running. Wait for it to finish.": "Ein Export auf einen Datenträger läuft. Warte, bis er fertig ist.",
+  "A backup is running. Export when it has finished.": "Eine Sicherung läuft. Exportiere, wenn sie fertig ist.",
+  "The disk isn't encrypted. Anyone who finds it can read the backups.": "Der Datenträger ist nicht verschlüsselt. Wer ihn findet, kann die Sicherungen lesen.",
+  "Replaced %1; the old copy is kept in Backups-replaced": "%1 ersetzt; die alte Kopie liegt in Backups-replaced",
+  "Done: %1 copied, %2 replaced; all %3 files on the disk match.": "Fertig: %1 kopiert, %2 ersetzt; alle %3 Dateien auf dem Datenträger stimmen überein.",
+  "Copy on a disk": "Kopie auf einem Datenträger",
+  "Exporting…": "Exportiere…",
+  "Never exported": "Noch nie exportiert",
+  "Exported %1 to %2": "Exportiert %1 auf %2",
+  "Export failed %1": "Export fehlgeschlagen %1",
+  "Export to %1": "Auf %1 exportieren",
+  "%1 free": "%1 frei",
+  "encrypted": "verschlüsselt",
+  "not encrypted": "nicht verschlüsselt",
+  "Plug in a USB disk to copy everything onto it.": "Schließe einen USB-Datenträger an, um alles darauf zu kopieren.",
+  "%1 isn't encrypted": "%1 ist nicht verschlüsselt",
+  "The backups hold passports, tax papers and other personal documents. Anyone who finds this disk can read them. Encrypt the disk first, or keep it somewhere safe.": "Die Sicherungen enthalten Pässe, Steuerunterlagen und andere persönliche Dokumente. Wer diesen Datenträger findet, kann sie lesen. Verschlüssele ihn zuerst oder bewahre ihn sicher auf.",
+  "Export anyway": "Trotzdem exportieren",
+  "Export everything to the plugged-in disk": "Alles auf den angeschlossenen Datenträger exportieren",
+  "Exporting to %1 · %2 copied": "Exportiere auf %1 · %2 kopiert",
+  "Comparing the copy on %1 with the backups…": "Vergleiche die Kopie auf %1 mit den Sicherungen…"
 }

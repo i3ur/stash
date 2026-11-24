@@ -1,5 +1,7 @@
 #include "backend.h"
 
+#include "disks.h"
+
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -35,8 +37,64 @@ Backend::Backend(const QString &root, QObject *parent)
         watchState();
         emit remotesChanged();
         loadCurrent();
+        loadExport();
     });
     watchState();
+    loadExport();
+
+    // Plugging a disk in shows an export button within a few seconds.
+    m_diskPoll.setInterval(3000);
+    connect(&m_diskPoll, &QTimer::timeout, this, [this] { refreshDisks(); });
+    m_diskPoll.start();
+    refreshDisks(true);
+}
+
+void Backend::refreshDisks(bool force) {
+    const QStringList mounts = externalMountPoints();
+    if (!force && mounts == m_mountPoints)
+        return;
+    m_mountPoints = mounts;
+    m_disks.clear();
+    for (const QString &path : mounts)
+        m_disks << diskFor(path).toJson().toVariantMap();
+    emit disksChanged();
+}
+
+void Backend::loadExport() {
+    m_lastExport = loadState(Remote::forExport(m_root, {})).value("export").toObject().toVariantMap();
+    emit exportChanged();
+}
+
+QString Backend::runningKind() const {
+    if (!running())
+        return {};
+    if (m_job->kind() == Job::Export && m_job->step() > 0)
+        return QStringLiteral("verify");
+    return Job::kindName(m_job->kind());
+}
+
+QString Backend::runningRemote() const {
+    if (!running())
+        return {};
+    return m_job->kind() == Job::Export ? m_job->extra().value("label").toString() : m_job->remote().name;
+}
+
+void Backend::exportTo(const QString &path) {
+    if (running())
+        return;
+    const QString problem = exportProblem(m_root, path);
+    if (!problem.isEmpty()) {
+        m_exportMessage = Job::problemMessage(problem, path);
+        emit exportChanged();
+        return;
+    }
+    const Disk disk = diskFor(path);
+    auto job = std::make_unique<Job>(Job::Export, Remote::forExport(m_root, disk.path, disk.needsSafeNames()));
+    job->setExtra(exportDetails(disk));
+    m_exportMessage.clear();
+    m_showingExportLog = true;
+    emit exportChanged();
+    startJob(std::move(job));
 }
 
 // Watches <root>/logs, or <root> until the first run creates logs/.
@@ -127,6 +185,7 @@ void Backend::select(int index) {
         return;
     if (index != m_current) {
         m_current = index;
+        m_showingExportLog = false;
         emit currentChanged();
         if (index >= 0) {
             const QString dir = QStandardPaths::writableLocation(QStandardPaths::StateLocation);
@@ -155,7 +214,7 @@ void Backend::loadCurrent() {
         const QJsonObject state = loadState(remote);
         m_state = state.toVariantMap();
         m_archives = listArchives(remote).toVariantList();
-        if (!running())
+        if (!running() && !m_showingExportLog)
             loadLogTail(remote);
 
         // The newest result decides what is wrong now; an older failure that
@@ -182,8 +241,13 @@ void Backend::run(const QString &kindName) {
     if (running() || m_current < 0 || m_current >= m_remotes.size() || !Job::kindFromName(kindName, &kind))
         return;
 
-    m_job = std::make_unique<Job>(kind, m_remotes.at(m_current));
+    startJob(std::make_unique<Job>(kind, m_remotes.at(m_current)));
+}
+
+void Backend::startJob(std::unique_ptr<Job> owned) {
+    m_job = std::move(owned);
     Job *job = m_job.get();
+    const Job::Kind kind = job->kind();
     if (kind != Job::Connect) {
         m_log.clear();
         emit logChanged();
@@ -194,10 +258,24 @@ void Backend::run(const QString &kindName) {
         if (!m_flush.isActive())
             m_flush.start();
     });
+    connect(job, &Job::stepChanged, this, &Backend::runningChanged);
     connect(job, &Job::finished, this, [this, job](bool) {
         flushUpdates();
         const QJsonObject result = job->result();
-        if (job->kind() != Job::Connect) {
+        if (job->kind() == Job::Export) {
+            appendLog(result.value("ok").toBool()
+                ? tr("Done: %1 copied, %2 replaced; all %3 files on the disk match.")
+                      .arg(result.value("copied").toInt()).arg(result.value("replaced").toInt())
+                      .arg(result.value("matching").toInt())
+                : result.value("message").toString());
+            loadExport();
+            if (result.value("problem").toString() == "cancelled" || result.value("problem").toString() == "exportRunning"
+                || result.value("problem").toString() == "backupRunning") {
+                m_exportMessage = result.value("message").toString();
+                emit exportChanged();
+            }
+            refreshDisks(true);
+        } else if (job->kind() != Job::Connect) {
             const QString summary = result.value("ok").toBool()
                 ? tr("Done.")
                 : result.value("message").toString();

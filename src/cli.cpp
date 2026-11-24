@@ -17,6 +17,7 @@
 #include <QSaveFile>
 #include <QTextStream>
 
+#include "disks.h"
 #include "job.h"
 
 namespace {
@@ -37,6 +38,12 @@ Commands:
                             changed or deleted on Drive moves to
                             <root>/<slug>-archive/<timestamp>
   check REMOTE              Compare REMOTE with its mirror (size, one-way)
+  export [DIR]              Copy the whole backups folder to DIR/Backups on a
+                            USB disk (the plugged-in disk if DIR is left out),
+                            then compare every file by checksum. Never deletes
+                            on the disk; files it replaces go to
+                            DIR/Backups-replaced/<timestamp>
+  disks                     List plugged-in disks and the last export
   log REMOTE [-n LINES]     Show the end of REMOTE's backup log
   skill install [--dir DIR] Install the agent skill (default ~/.claude/skills/stash)
 
@@ -82,7 +89,8 @@ bool parse(const QStringList &args, Options *options, QString *error) {
             bool ok = false;
             options->lines = n.toInt(&ok);
             if (!ok || options->lines < 1) { *error = "-n needs a positive number"; return false; }
-        } else if (a.startsWith("--")) { *error = QString("unknown option %1").arg(a); return false; }
+        } else if (a == "--help" || a == "--version") options->positional << a;
+        else if (a.startsWith("--")) { *error = QString("unknown option %1").arg(a); return false; }
         else options->positional << a;
     }
     return true;
@@ -149,6 +157,11 @@ QString describe(const QJsonObject &result) {
     if (kind == "check" && result.value("differences").toInt(-1) >= 0)
         text += QString("  %1 differences, %2 matching").arg(result.value("differences").toInt())
                     .arg(result.value("matching").toInt());
+    if (kind == "export")
+        text += QString("  %1 copied, %2 replaced, %3 differences, %4 matching  -> %5")
+                    .arg(result.value("copied").toInt()).arg(result.value("replaced").toInt())
+                    .arg(result.value("differences").toInt()).arg(result.value("matching").toInt())
+                    .arg(result.value("copy").toString());
     if (kind == "connect" && result.contains("storage")) {
         const QJsonObject s = result.value("storage").toObject();
         text += QString("  %1 used of %2").arg(size(s.value("used").toDouble()), size(s.value("total").toDouble()));
@@ -206,6 +219,8 @@ int status(const Options &options) {
     return 0;
 }
 
+QJsonObject runToEnd(Job &job, const Options &options);
+
 int runJob(Job::Kind kind, const Options &options) {
     if (options.positional.size() < 2)
         return fail(QString("%1 needs a remote, e.g. stash %1 gdrive").arg(options.positional.at(0)));
@@ -215,6 +230,28 @@ int runJob(Job::Kind kind, const Options &options) {
         return fail(error);
 
     Job job(kind, remote);
+    if (!options.json)
+        err << Job::kindName(kind) << ' ' << remote.name << " -> " << remote.mirror << '\n';
+    const QJsonObject result = runToEnd(job, options);
+    QString text = describe(result) + '\n';
+    if (result.contains("archive"))
+        text += "  archive: " + result.value("archive").toString() + '\n';
+    for (const auto &e : result.value("errors").toArray())
+        text += "  error: " + e.toString() + '\n';
+    for (const auto &d : result.value("duplicates").toArray())
+        text += "  duplicate on Drive: " + d.toString() + '\n';
+    for (const auto &w : result.value("warnings").toArray())
+        if (w.toString() == "sharedClient")
+            text += "  warning: " + Job::problemMessage("sharedClient", remote.name) + '\n';
+    print(options, result, text);
+    if (!result.value("ok").toBool() && result.contains("message"))
+        err << "stash: " << result.value("message").toString() << '\n';
+    return result.value("ok").toBool() ? 0 : 1;
+}
+
+// Runs a job to the end, with a progress line on stderr now and then.
+QJsonObject runToEnd(Job &job, const Options &options) {
+    const Job::Kind kind = job.kind();
     QEventLoop loop;
     QElapsedTimer sinceReport;
     sinceReport.start();
@@ -229,28 +266,75 @@ int runJob(Job::Kind kind, const Options &options) {
             return;
         sinceReport.restart();
         const double p = job.progress();
-        err << (p >= 0 ? QString("%1%").arg(int(p * 100)) : QString("…")) << "  "
-            << job.copied() << (kind == Job::DryRun ? " to copy" : " copied") << '\n';
+        const QString pct = p >= 0 ? QString("%1%").arg(int(p * 100)) : QString("…");
+        if (kind == Job::Export && job.step() > 0)
+            err << pct << "  verifying the copy\n";
+        else
+            err << pct << "  " << job.copied() << (kind == Job::DryRun ? " to copy" : " copied") << '\n';
         err.flush();
     });
-    if (!options.json)
-        err << Job::kindName(kind) << ' ' << remote.name << " -> " << remote.mirror << '\n';
+    QObject::connect(&job, &Job::stepChanged, [&] {
+        err << "copied; comparing every file on the disk with the original\n";
+        err.flush();
+    });
     err.flush();
     job.start();
     if (job.isRunning())
         loop.exec();
+    return job.result();
+}
 
-    const QJsonObject result = job.result();
+QJsonObject lastExport(const QString &root) {
+    return loadState(Remote::forExport(root, {})).value("export").toObject();
+}
+
+int disks(const Options &options) {
+    const QList<Disk> list = externalDisks();
+    QJsonArray json;
+    QString text;
+    for (const Disk &d : list) {
+        json.append(d.toJson());
+        text += QString("%1  %2  %3 free of %4  %5%6\n").arg(d.label, d.path, size(d.bytesFree), size(d.bytesTotal), d.fileSystem,
+                    d.encrypted == 1 ? "  encrypted" : d.encrypted == 0 ? "  NOT encrypted" : "");
+    }
+    if (list.isEmpty())
+        text += "No disk plugged in (looked under /run/media, /media and /mnt).\n";
+    const QJsonObject last = lastExport(options.root);
+    text += "last export: " + describe(last) + '\n';
+    print(options, QJsonObject{{"disks", json}, {"lastExport", last}}, text);
+    return 0;
+}
+
+int exportBackups(const Options &options) {
+    QString target = options.positional.value(1);
+    if (target.isEmpty()) {
+        const QList<Disk> list = externalDisks();
+        if (list.size() != 1) {
+            QStringList paths;
+            for (const Disk &d : list) paths << d.path;
+            return fail(list.isEmpty() ? QString("no disk plugged in; plug one in, or name a folder: stash export DIR")
+                                       : QString("several disks are plugged in; name one: %1").arg(paths.join(", ")));
+        }
+        target = list.first().path;
+    }
+    target = QDir(target).absolutePath();
+    const QString problem = exportProblem(options.root, target);
+    if (!problem.isEmpty())
+        return fail(Job::problemMessage(problem, target));
+
+    const Disk disk = diskFor(target);
+    Job job(Job::Export, Remote::forExport(options.root, disk.path, disk.needsSafeNames()));
+    job.setExtra(exportDetails(disk));
+    if (disk.encrypted == 0)
+        err << "stash: warning: " << Job::problemMessage("notEncrypted", {}) << '\n';
+    if (!options.json)
+        err << "export " << options.root << " -> " << exportCopyPath(target) << '\n';
+    const QJsonObject result = runToEnd(job, options);
     QString text = describe(result) + '\n';
-    if (result.contains("archive"))
-        text += "  archive: " + result.value("archive").toString() + '\n';
+    if (result.contains("replacedTo"))
+        text += "  replaced files kept in: " + result.value("replacedTo").toString() + '\n';
     for (const auto &e : result.value("errors").toArray())
         text += "  error: " + e.toString() + '\n';
-    for (const auto &d : result.value("duplicates").toArray())
-        text += "  duplicate on Drive: " + d.toString() + '\n';
-    for (const auto &w : result.value("warnings").toArray())
-        if (w.toString() == "sharedClient")
-            text += "  warning: " + Job::problemMessage("sharedClient", remote.name) + '\n';
     print(options, result, text);
     if (!result.value("ok").toBool() && result.contains("message"))
         err << "stash: " << result.value("message").toString() << '\n';
@@ -324,6 +408,8 @@ int runCli(const QStringList &arguments) {
     if (command == "backup") return runJob(options.dryRun ? Job::DryRun : Job::Backup, options);
     if (command == "check") return runJob(Job::Check, options);
     if (command == "log") return showLog(options);
+    if (command == "export") return exportBackups(options);
+    if (command == "disks") return disks(options);
     if (command == "skill") return installSkill(options);
     return fail(QString("unknown command %1\n\n%2").arg(command.isEmpty() ? arguments.value(1) : command, usage));
 }

@@ -1,6 +1,6 @@
 ---
 name: stash
-description: Run and check the user's manual Google Drive backups with the `stash` command (rclone into ~/Backups). Use when asked to back up Google Drive or another rclone remote, check that a backup is complete or can be restored, see when the last backup ran, restore a file from the backup or its archive, reconnect an expired Drive login, or set up backups for another Google account. Triggers: backup, back up Drive, gdrive, rclone, ~/Backups, restore from backup, verify backup, mirror, archive, "is my backup up to date".
+description: Run and check the user's manual Google Drive backups with the `stash` command (rclone into ~/Backups). Use when asked to back up Google Drive or another rclone remote, check that a backup is complete or can be restored, see when the last backup ran, restore a file from the backup or its archive, reconnect an expired Drive login, set up backups for another Google account, or copy the backups to a USB or external disk. Triggers: backup, back up Drive, export, external disk, USB disk, second copy, gdrive, rclone, ~/Backups, restore from backup, verify backup, mirror, archive, "is my backup up to date".
 ---
 
 # Stash: manual Google Drive backups
@@ -43,6 +43,8 @@ stash backup REMOTE --dry-run --json   # what a backup would copy/archive
 stash backup REMOTE --json      # the real backup
 stash check REMOTE --json       # every Drive file in the mirror? (size, one-way)
 stash log REMOTE -n 80          # end of the log
+stash disks --json              # plugged-in disks, encrypted or not, last export
+stash export [DIR] --json       # copy all of ~/Backups to a disk, then verify it
 ```
 
 REMOTE may be `gdrive`, `gdrive:`, or the slug. Quote a name that has spaces.
@@ -76,6 +78,32 @@ stderr. The Stash window shows a run started from the command line too.
 | `differences` | Check found files missing from the mirror. Run a backup, then check again. |
 | `busy` | Another backup of that remote is running (window or CLI). |
 | `offline`, `rateLimited`, `diskFull`, `noRclone` | As named. Report it, don't work around it. |
+
+## Second copy on a disk (export)
+
+`stash export` copies the whole backups folder to `DIR/Backups` on a USB
+disk. Leave out DIR when exactly one disk is plugged in. Then it compares
+every file by checksum.
+
+- **Nothing on the disk is deleted.** A file the export replaces moves to
+  `DIR/Backups-replaced/<timestamp>/` first.
+- **Only export when the user asks,** and only to a disk they name or the one
+  plugged in. Run `stash disks --json` first.
+- **Unencrypted disks.** If `encrypted` is false, tell the user before you
+  export: the backups hold IDs and tax papers. The result then carries the
+  `notEncrypted` warning.
+- **What success looks like:** `ok: true`, `differences: 0`, and `matching`
+  roughly equal to the number of files in ~/Backups. Report `copied`,
+  `replaced`, and `replacedTo`.
+- **Problems you may see:**
+  - `sameDisk`: the target is on the laptop's own disk. Don't work around it.
+  - `backupRunning` / `exportRunning`: wait for the other run to finish.
+  - `exportDifferences`: run the export again. If the disk still differs, it
+    may be failing.
+- **Restoring from the disk:** copy files out of `DIR/Backups/`, the same
+  way as from ~/Backups.
+- **Windows-formatted disks** (exFAT, NTFS) store `: ? *` and similar
+  characters in names as look-alike characters.
 
 ## Restoring
 
@@ -113,7 +141,9 @@ new findings to the notes file.
 What the backup does not protect against. Tell the user when it matters:
 
 - **Losing the disk.** The backup is on the same disk as everything else, so
-  a dead disk takes it too. A second copy on an external drive fixes this.
+  a dead disk takes it too. `stash export` to a USB disk fixes this. Check
+  `lastExport` in `stash disks --json` and mention it when it's over a month
+  old or never happened.
 - **Google Docs history.** Google Docs come back as .docx/.xlsx/.pptx,
   without comments, version history, or sharing settings.
 - **Google Photos, Gmail, and the Drive trash.** None of them are in the
@@ -126,8 +156,9 @@ What the backup does not protect against. Tell the user when it matters:
 - **Read-only toward Drive.** A backup only downloads. Never run `sync`,
   `move`, `delete`, `purge`, or `dedupe` against a remote unless the user
   asks.
-- **Never delete anything in `~/Backups`:** mirrors, archives, logs, or the
-  user's own snapshots and notes. If disk space is the issue, report the
+- **Never delete anything in `~/Backups` or in `Backups`/`Backups-replaced`
+  on an export disk:** mirrors, archives, logs, or the user's own snapshots
+  and notes. If disk space is the issue, report the
   archive sizes from `stash status --json` and let the user choose.
 - **Keep file contents private.** The mirror holds personal documents (IDs,
   tax papers, payslips). Don't print what's inside a file or upload it

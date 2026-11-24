@@ -1,5 +1,7 @@
 #include "job.h"
 
+#include "disks.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -20,6 +22,21 @@ Remote Remote::make(const QString &name, const QString &type, const QString &roo
     r.logFile = root + "/logs/" + r.slug + "-backup.log";
     r.stateFile = root + "/logs/" + r.slug + "-last.json";
     r.lockFile = root + "/logs/" + r.slug + ".lock";
+    return r;
+}
+
+Remote Remote::forExport(const QString &root, const QString &target, bool safeNames) {
+    Remote r;
+    r.type = "export";
+    r.name = exportCopyPath(target);
+    r.slug = "export";
+    r.root = root;
+    r.mirror = exportCopyPath(target);
+    r.archiveRoot = exportReplacedPath(target);
+    r.logFile = root + "/logs/export.log";
+    r.stateFile = root + "/logs/export-last.json";
+    r.lockFile = root + "/logs/export.lock";
+    r.safeNames = safeNames;
     return r;
 }
 
@@ -137,6 +154,15 @@ Job::Job(Kind kind, const Remote &remote, QObject *parent)
         if (!m_stderr.isEmpty())
             feed(m_stderr);
         m_stderr.clear();
+        if (code == 0 && status == QProcess::NormalExit && !m_cancelled && m_step + 1 < m_steps.size()) {
+            ++m_step;
+            m_stats = {};
+            note(QCoreApplication::translate("Job", "Copied. Comparing every file on the disk with the original…"));
+            emit stepChanged();
+            emit progressChanged();
+            m_process.start(m_program, m_steps.at(m_step));
+            return;
+        }
         finish(code, status != QProcess::NormalExit);
     });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -158,11 +184,13 @@ QString Job::kindName(Kind kind) {
     case DryRun: return "dryrun";
     case Check: return "check";
     case Connect: return "connect";
+    case Export: return "export";
     }
     return {};
 }
 
 bool Job::kindFromName(const QString &name, Kind *kind) {
+    // Export is left out: it needs a disk, not a remote (Backend::exportTo).
     for (Kind k : {Backup, DryRun, Check, Connect})
         if (kindName(k) == name) {
             *kind = k;
@@ -171,9 +199,32 @@ bool Job::kindFromName(const QString &name, Kind *kind) {
     return false;
 }
 
+// rclone's own encoding for Windows file systems: characters Drive allows
+// but FAT, exFAT and NTFS don't are stored as look-alike Unicode characters.
+static const char *kWindowsNames =
+    "Slash,LtGt,DoubleQuote,Colon,Question,Asterisk,Pipe,BackSlash,Ctl,RightSpace,RightPeriod,InvalidUtf8,Dot";
+
 QStringList Job::arguments(Kind kind, const Remote &remote, const QDateTime &now) {
+    return steps(kind, remote, now).value(0);
+}
+
+QList<QStringList> Job::steps(Kind kind, const Remote &remote, const QDateTime &now) {
     const QStringList logging{"--use-json-log", "-v"};
     switch (kind) {
+    case Export: {
+        // copy, never sync: nothing on the disk is ever deleted, so a file
+        // lost from ~/Backups survives there. A file the copy would replace
+        // moves into Backups-replaced first. Then every file is compared by
+        // checksum, which reads both copies in full.
+        const QString prefix = remote.safeNames ? QString(":local,encoding='%1':").arg(kWindowsNames) : QString();
+        const QStringList filters{"--exclude", "/logs/export*", "--exclude", "*.lock"};
+        const QStringList copy = QStringList{"copy", remote.root, prefix + remote.mirror,
+                                             "--backup-dir", prefix + remote.archiveRoot + "/" + now.toString("yyyy-MM-dd_HHmmss"),
+                                             "--stats", "1s"} + filters + logging;
+        const QStringList check = QStringList{"check", remote.root, prefix + remote.mirror, "--one-way",
+                                              "--stats", "1s"} + filters + logging;
+        return {copy, check};
+    }
     case Backup:
     case DryRun: {
         // sync makes the mirror match Drive exactly, but nothing is lost
@@ -185,16 +236,27 @@ QStringList Job::arguments(Kind kind, const Remote &remote, const QDateTime &now
                          "--drive-acknowledge-abuse", "--stats", "1s"};
         if (kind == DryRun)
             args << "--dry-run";
-        return args + logging;
+        return {args + logging};
     }
     case Check:
         // One-way and by size: every file on Drive
         // must be in the mirror; Google Docs export sizes are skipped by rclone.
-        return QStringList{"check", remote.name, remote.mirror, "--size-only", "--one-way"} + logging;
+        return {QStringList{"check", remote.name, remote.mirror, "--size-only", "--one-way"} + logging};
     case Connect:
-        return QStringList{"about", remote.name, "--json", "--use-json-log"};
+        return {QStringList{"about", remote.name, "--json", "--use-json-log"}};
     }
     return {};
+}
+
+bool Job::lockHeld(const QString &path) {
+    if (!QFileInfo::exists(path))
+        return false;
+    QLockFile lock(path);
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock(0))
+        return true;
+    lock.unlock();
+    return false;
 }
 
 QString Job::problemFor(const QString &text) {
@@ -210,6 +272,8 @@ QString Job::problemFor(const QString &text) {
         return "diskFull";
     if (text.contains("rateLimitExceeded") || text.contains("userRateLimitExceeded"))
         return "rateLimited";
+    if (text.contains("read-only file system") || text.contains("permission denied"))
+        return "readOnlyTarget";
     return {};
 }
 
@@ -235,6 +299,22 @@ QString Job::problemMessage(const QString &code, const QString &remote) {
         return tr("The mirror doesn't match Drive. Run a backup, then check again.");
     if (code == "duplicates")
         return tr("Some folders on Drive hold two files with the same name; only one of each was copied. Run: rclone dedupe list %1").arg(remote);
+    if (code == "noTarget")
+        return tr("%1 isn't there. Plug the disk in, or check the folder.").arg(remote);
+    if (code == "insideBackups")
+        return tr("The copy can't go inside the backups folder, or the backups folder inside it.");
+    if (code == "sameDisk")
+        return tr("%1 is on the same disk as the backups, so it would be lost with them. Export to a separate disk.").arg(remote);
+    if (code == "readOnlyTarget")
+        return tr("Stash can't write to %1.").arg(remote);
+    if (code == "exportDifferences")
+        return tr("The copy on the disk doesn't match the backups. Export again; if it still differs, the disk may be failing.");
+    if (code == "exportRunning")
+        return tr("An export to a disk is running. Wait for it to finish.");
+    if (code == "backupRunning")
+        return tr("A backup is running. Export when it has finished.");
+    if (code == "notEncrypted")
+        return tr("The disk isn't encrypted. Anyone who finds it can read the backups.");
     if (code == "cancelled")
         return tr("Cancelled.");
     if (code == "failed")
@@ -249,6 +329,9 @@ double Job::progress() const {
     const double transfers = m_stats.value("totalTransfers").toDouble();
     if (transfers > 0)
         return qBound(0.0, m_stats.value("transfers").toDouble() / transfers, 1.0);
+    const double checks = m_stats.value("totalChecks").toDouble();
+    if (checks > 0)
+        return qBound(0.0, m_stats.value("checks").toDouble() / checks, 1.0);
     return -1;
 }
 
@@ -269,6 +352,19 @@ void Job::start() {
             fail("busy");
             return;
         }
+        // An export reads every mirror, so it waits for backups, and they
+        // wait for it; otherwise the export's check would find differences.
+        if (m_remote.isExport()) {
+            const auto locks = QDir(m_remote.root + "/logs").entryInfoList({"*.lock"}, QDir::Files);
+            for (const QFileInfo &lock : locks)
+                if (lock.absoluteFilePath() != m_remote.lockFile && lockHeld(lock.absoluteFilePath())) {
+                    fail("backupRunning");
+                    return;
+                }
+        } else if (lockHeld(m_remote.root + "/logs/export.lock")) {
+            fail("exportRunning");
+            return;
+        }
     }
 
     const QString program = rcloneProgram();
@@ -277,9 +373,11 @@ void Job::start() {
         return;
     }
 
-    const QStringList args = arguments(m_kind, m_remote, m_started);
+    m_program = program;
+    m_steps = steps(m_kind, m_remote, m_started);
+    const QStringList args = m_steps.value(0);
     const int backupDir = args.indexOf("--backup-dir");
-    if (backupDir >= 0 && m_kind == Backup)
+    if (backupDir >= 0 && (m_kind == Backup || m_kind == Export))
         m_archive = args.value(backupDir + 1);
 
     // The window tests the connection every time a remote is selected, so a
@@ -344,8 +442,11 @@ void Job::feed(const QByteArray &raw) {
         // "Moved into backup dir" only for deleted files, and a replaced
         // file's old copy shows up only as this server-side move.
         ++m_archived;
-        text = (skipped.isEmpty() ? QCoreApplication::translate("Job", "Archived %1")
-                                  : QCoreApplication::translate("Job", "Would archive %1")).arg(object);
+        if (m_kind == Export)
+            text = QCoreApplication::translate("Job", "Replaced %1; the old copy is kept in Backups-replaced").arg(object);
+        else
+            text = (skipped.isEmpty() ? QCoreApplication::translate("Job", "Archived %1")
+                                      : QCoreApplication::translate("Job", "Would archive %1")).arg(object);
     } else if (msg.startsWith("Duplicate object found")) {
         m_duplicates << object;
         text = QCoreApplication::translate("Job", "Duplicate name on Drive, copied only one: %1").arg(object);
@@ -411,6 +512,20 @@ void Job::finish(int exitCode, bool crashed) {
             ok = false;
         else
             result["storage"] = about;
+    } else if (m_kind == Export) {
+        result["copy"] = m_remote.mirror;
+        result["copied"] = m_copied;
+        result["replaced"] = m_archived;
+        if (m_archived > 0)
+            result["replacedTo"] = QString(m_archive).remove(QRegularExpression("^:local,[^/]*"));
+        result["differences"] = m_differences;
+        result["matching"] = m_differences >= 0 && m_matching < 0 ? 0 : m_matching;
+        result["errors"] = QJsonArray::fromStringList(m_errors.mid(0, 50));
+        result["errorCount"] = m_errorCount;
+        if (!m_stats.isEmpty())
+            result["stats"] = m_stats;
+        for (auto it = m_extra.begin(); it != m_extra.end(); ++it)
+            result[it.key()] = it.value();
     } else {
         result["mirror"] = m_remote.mirror;
         result["copied"] = m_copied;
@@ -438,7 +553,10 @@ void Job::finish(int exitCode, bool crashed) {
     else if (!ok)
         problem = problemFor(m_problemText);
     if (!ok && problem.isEmpty())
-        problem = m_kind == Check && m_differences > 0 ? "differences" : "failed";
+        problem = m_kind == Check && m_differences > 0 ? "differences"
+                : m_kind == Export && m_differences > 0 ? "exportDifferences" : "failed";
+    if (m_kind == Export && problem == "busy")
+        problem = "exportRunning";
     if (!problem.isEmpty()) {
         result["problem"] = problem;
         result["message"] = problemMessage(problem, m_remote.name);
@@ -448,6 +566,8 @@ void Job::finish(int exitCode, bool crashed) {
         warnings << "sharedClient";
     if (!m_duplicates.isEmpty())
         warnings << "duplicates";
+    if (m_kind == Export && m_extra.value("encrypted") == QJsonValue(false))
+        warnings << "notEncrypted";
     if (!warnings.isEmpty())
         result["warnings"] = QJsonArray::fromStringList(warnings);
 
@@ -461,7 +581,8 @@ void Job::finish(int exitCode, bool crashed) {
     // A failed run is worth remembering, but a cancelled one, or one that
     // never started because another was running, must not replace the last
     // real result.
-    if (!m_cancelled && m_forcedProblem != "busy")
+    static const QStringList notRun{"busy", "exportRunning", "backupRunning"};
+    if (!m_cancelled && !notRun.contains(m_forcedProblem))
         saveResult(m_remote, m_result);
     emit finished(ok);
 }

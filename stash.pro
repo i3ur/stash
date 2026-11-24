@@ -5,6 +5,7 @@ TARGET = stash
 TEMPLATE = app
 
 HEADERS += \
+    src/disks.h \
     src/backend.h \
     src/cli.h \
     src/job.h \
@@ -15,6 +16,7 @@ SOURCES += \
     src/main.cpp \
     src/backend.cpp \
     src/cli.cpp \
+    src/disks.cpp \
     src/job.cpp \
     src/theme.cpp \
     src/translator.cpp

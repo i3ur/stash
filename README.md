@@ -23,6 +23,26 @@ The slug is the remote name in lowercase: `gdrive:` has the slug `gdrive`, and
 When a Drive login has expired, the window says so and **Reconnect** opens a
 terminal running `rclone config reconnect` for the browser sign-in.
 
+## A second copy on a disk
+
+`~/Backups` sits on the same disk as everything else. **Export** copies the
+whole folder to a USB disk you plug in now and then, so a dead or stolen
+laptop doesn't take the backups with it.
+
+- The copy goes to `Backups/` on the disk. Nothing there is ever deleted, so
+  a file that later disappears from `~/Backups` is still on the disk.
+- When a file on the disk is about to be replaced by a newer version, the old
+  copy is moved to `Backups-replaced/<date_time>/` first.
+- After copying, every file is compared with the original by checksum.
+- The sidebar shows when the last export happened, in orange after 30 days.
+  It warns before exporting to a disk that isn't LUKS-encrypted, because the
+  backups hold personal documents.
+- A disk on the same drive as `~/Backups` isn't accepted.
+
+Format the disk as ext4 on LUKS if you can. On exFAT or NTFS, characters
+Windows can't store (`: ? * " < > | \`) become look-alike characters in file
+names.
+
 ## Shortcuts
 
 | Key | Action |
@@ -36,6 +56,7 @@ terminal running `rclone config reconnect` for the browser sign-in.
 | O | Open the mirror folder |
 | L | Open the full log |
 | A | Switch between activity and archives |
+| E | Export everything to the plugged-in disk |
 | ↑ ↓ / K J | Previous / next remote |
 | F5 | Reload remotes |
 | ? | Show all shortcuts |
@@ -50,6 +71,8 @@ stash connect REMOTE [--json]
 stash backup REMOTE [--dry-run] [--json] [--verbose]
 stash check REMOTE [--json]
 stash log REMOTE [-n LINES]
+stash disks [--json]                # plugged-in disks and the last export
+stash export [DIR] [--json]         # copy ~/Backups to DIR/Backups and verify it
 stash skill install [--dir DIR]
 ```
 
@@ -68,7 +91,8 @@ bin/test      # Qt Test, offscreen
 bin/install   # makepkg -fsi: installs the app into the Omarchy launcher
 ```
 
-Needs `qt6-base`, `qt6-declarative`, `qt6-wayland`, and `rclone`.
+Needs `qt6-base`, `qt6-declarative`, `qt6-wayland`, `rclone`, and `util-linux`
+(`lsblk`, to tell whether a disk is encrypted).
 
 ## License
 

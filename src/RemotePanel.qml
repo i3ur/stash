@@ -154,6 +154,8 @@ Item {
                         case "backup": return qsTr("Backing up %1 · %2 copied").arg(name).arg(count(backend.copied))
                         case "dryrun": return qsTr("Dry run of %1 · %2 to copy").arg(name).arg(count(backend.copied))
                         case "check": return qsTr("Checking %1 against the mirror…").arg(name)
+                        case "export": return qsTr("Exporting to %1 · %2 copied").arg(name).arg(count(backend.copied))
+                        case "verify": return qsTr("Comparing the copy on %1 with the backups…").arg(name)
                         default: return qsTr("Connecting to %1…").arg(name)
                         }
                     }

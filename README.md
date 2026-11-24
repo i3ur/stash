@@ -1,9 +1,10 @@
 # Stash
 
 Back up Google Drive (or any rclone remote) into `~/Backups`, by hand, from a
-small Omarchy app or from the command line.
+small Omarchy app or from the command line, and keep a second, verified copy
+on a USB disk.
 
-![Stash](docs/screenshot.png)
+![Stash, right after exporting the backups to a disk](docs/screenshot.png)
 
 Each remote is mirrored into `~/Backups/<remote>-current`. Anything a backup
 finds changed or deleted on Drive is not thrown away: the old copy moves to
